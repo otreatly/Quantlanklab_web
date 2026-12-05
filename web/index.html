@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <meta name="theme-color" content="#eff4f0" />
+    <title>水箱实验工作台</title>
+    <link rel="icon" href="data:," />
+    <link rel="stylesheet" href="/style.css" />
+    <script defer src="/browser-python.js"></script>
+    <script defer src="/browser-device.js"></script>
+    <script defer src="/native-view.js"></script>
+    <script defer src="/app.js"></script>
+  </head>
+  <body>
+    <main id="login-view" class="auth">
+      <header class="heading"
+        ><h1>水箱实验工作台</h1><button type="button" data-dialog="access-help">网页接入说明</button></header
+      >
+      <section class="auth-box card">
+        <h2 id="auth-title">登录工作台</h2>
+        <form id="login-form" class="form-stack">
+          <label>用户名<input id="username" name="username" autocomplete="username" required /></label>
+          <label
+            >密码<input
+              id="password"
+              name="password"
+              type="password"
+              autocomplete="current-password"
+              required
+          /></label>
+          <label id="confirm-field" hidden
+            >确认密码<input id="confirm-password" type="password" autocomplete="new-password" disabled
+          /></label>
+          <p id="auth-status" class="hint" role="status" hidden></p>
+          <p id="login-error" class="notice error" role="alert" hidden></p>
+          <div class="toolbar"
+            ><button id="login-button" class="start">登录</button
+            ><a id="auth-switch" class="button" href="#register">注册账号</a></div
+          >
+        </form>
+      </section>
+    </main>
+    <main id="workspace" hidden>
+      <div class="browser-tools" aria-label="本机和账号">
+        <button id="history-permission" hidden></button>
+        <button id="recycle-bin">回收站</button>
+        <button id="account-button">账号设置</button><button id="access-guide" hidden>使用说明</button>
+      </div>
+      <p id="source-notice" class="notice" role="status" hidden></p>
+      <p id="network-error" class="notice error" role="alert" hidden></p>
+      <p id="feedback" class="notice" role="status" hidden></p>
+      <div id="native-workbench" class="native-host" aria-label="水箱实验工作台"></div>
+    </main>
+    <dialog id="account"
+      ><form id="account-form" class="form-stack"
+        ><h2>账号设置</h2>
+        <label>登录名<input id="account-name" autocomplete="username" required /></label>
+        <label
+          >当前密码<input id="current-password" type="password" autocomplete="current-password" required
+        /></label>
+        <label>新密码（选填）<input id="new-password" type="password" autocomplete="new-password" /></label>
+        <label>确认新密码<input id="repeat-password" type="password" autocomplete="new-password" /></label>
+        <p role="alert" id="account-error" class="notice error" hidden></p>
+        <div class="toolbar"
+          ><button type="button" id="logout">退出登录</button><button type="button" data-close>取消</button
+          ><button id="account-save" class="start">保存修改</button></div
+        ></form
+      ></dialog
+    >
+    <dialog id="projects"
+      ><h2>管理项目</h2>
+      <div class="form-stack">
+        <p class="field-note">项目登记</p
+        ><select id="project-list" aria-label="已登记项目"></select>
+        <form id="project-form" class="form-stack"
+          ><label>项目名称<input id="new-project" required maxlength="80" /></label>
+          <div>
+            <div class="toolbar"><button type="button" id="pick-project">选择项目资料目录</button>
+              <button type="button" id="pick-archive">选择归档目录</button></div>
+            <p id="browser-folder-names" class="subnote"></p>
+          </div>
+          <p id="project-status" class="notice" role="status" hidden></p
+          ><div class="toolbar right"
+            ><button type="button" data-close>关闭</button
+            ><button id="add-project" class="start">保存项目</button></div
+          >
+        </form></div
+      ></dialog
+    >
+    <dialog id="help" aria-labelledby="guide-title">
+      <h2 id="guide-title">使用说明</h2>
+      <nav id="guide-tabs" aria-label="帮助主题"></nav>
+      <p id="guide-status" class="notice" role="status" hidden></p>
+      <article id="guide-page" aria-label="说明正文" tabindex="0"></article>
+      <div class="toolbar right">
+        <button type="button" id="guide-back" hidden>返回上一页</button>
+        <button type="button" id="guide-copy" hidden>复制完整代码</button>
+        <button type="button" data-close>关闭</button>
+      </div>
+    </dialog>
+    <dialog id="access-help"
+      ><h2>网页接入说明</h2
+      ><ol>
+        <li>在接水箱的电脑打开网址，自行注册。总机在发布管理窗口点「审核注册」，通过后即可登录。</li>
+        <li
+          >登录后进入实验面板，在「串口」下拉框选已有端口，或点「选择本机串口…」并在浏览器窗口选中接板的 COM 口。</li
+        >
+        <li>在「管理项目」选择「＋ 新项目」，输入名称、选择资料目录和归档目录后保存。浏览器会记住本账号的选择。</li>
+        <li>回看数据可直接进入「运行历史」，选中记录后点「交互绘图」。浏览器要求重新授权时，点「允许读取」并确认本机归档目录。</li>
+        <li>登录后在工作台标题旁点「使用说明」，可阅读快速使用、算法接入和板卡操作文档。</li>
+        <li>发布者在总机的「工作台发布管理.cmd」中开启、暂停或恢复网站。</li> </ol
+      ><div class="right"><button data-close>关闭</button></div></dialog
+    >
+    <dialog id="message"
+      ><h2 id="message-title"></h2><p id="message-body"></p
+      ><div class="right"><button data-close>关闭</button></div></dialog
+    >
+    <dialog id="save-dialog"><h2 id="save-heading">保存本轮实验</h2><p id="save-summary"></p>
+      <label>文件夹名称（可修改，留空用默认名）<input id="save-name"></label>
+      <label id="save-notes-label" hidden>工况备注（可选）<textarea id="save-notes"></textarea></label>
+      <p id="save-location" role="status"></p><div class="toolbar right"><button id="save-recycle">移到回收站</button>
+      <button id="save-later">稍后决定</button><button id="save-confirm" class="start">保存到历史</button></div></dialog>
+    <dialog id="recycle-dialog"><h2>工作台回收站</h2><div id="recycle-rows"></div><button data-close>关闭</button></dialog>
+    <dialog id="record-menu"
+      ><h2>记录操作</h2
+      ><div class="toolbar"
+        ><button id="menu-view">查看结果</button><button id="menu-save">保存草稿</button><button id="menu-edit">编辑记录 / 工况</button><button id="menu-recycle">移到回收站</button
+        ><button data-close>关闭</button></div
+      ></dialog
+    >
+    <dialog id="native-dialog"><h2 id="native-title"></h2><div id="native-overlay" class="native-host"></div>
+      <div class="right"><button id="close-native" type="button">关闭</button></div></dialog>
+  </body>
+</html>
