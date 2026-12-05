@@ -47,7 +47,7 @@ const assert = require('node:assert/strict');
       } else if (verb === 'INIT') {
         if (line !== 'INIT EMPTY' || board.active) throw Error('unexpected zero request');
         send('JOINT STOPPED');send('INIT START: empty');
-        if(window.rejectZero){send('INIT FAILED: unstable sampling mask=4');return;}
+        if(window.rejectZero){send(window.rejectZero);return;}
         if(window.loseAfterInit){setTimeout(loseRead,20);return;}
         board.sequence++; board.emptied = true;
         const bytes=new TextEncoder().encode('INIT OK: L1 L2 L3 L4 zeroed and saved; pumps stopped\r\n');
@@ -322,15 +322,21 @@ const assert = require('node:assert/strict');
       assert.equal(capture.board.sensor_calibration.registrations.L2.sensor_id,'验证传感器');
       assert.ok(capture.csv.trim().split('\n').length>3);
     }
-    await page.evaluate(()=>{window.rejectZero=true;window.writes=[];window.boardOpens=0;});
-    await page.locator('#start').click();await page.getByRole('button',{name:'已排空，调零后启动',exact:true}).click();
-    await page.getByRole('button',{name:'已核实排空并卸压，重新调零',exact:true}).click({timeout:16000});
-    await page.waitForFunction(()=>!direct.operation && document.querySelector('#save-summary').textContent.includes('unstable sampling mask=4'));
-    const rejected=(await onDisk()).find(r=>r.board?.run_zero?.message?.includes('unstable sampling mask=4'));
-    assert.equal(rejected.status.state,'failed');assert.equal(rejected.status.stop_confirmed,true);
-    assert.deepEqual(await page.evaluate(()=>[window.boardOpens,window.writes.filter(v=>v==='INIT EMPTY').length,
-      window.writes.some(v=>/^(PIDGO|JARM|JOUT)/.test(v))]),[1,1,false]);
-    await page.locator('#save-later').click();
+    for (const [receipt,detail] of [
+      ['INIT FAILED: unstable sampling mask=4','unstable sampling mask=4'],
+      ['INIT FAILED: empty window L1=samples L2=drift L3=spread','L1 有效采样不足、L2 前后压力漂移、L3 压力波动过大'],
+      ['INIT FAILED: empty window L2=gap','L2 板端有效压力读数中断']
+    ]) {
+      await page.evaluate(value=>{window.rejectZero=value;window.writes=[];window.boardOpens=0;},receipt);
+      await page.locator('#start').click();await page.getByRole('button',{name:'已排空，调零后启动',exact:true}).click();
+      await page.getByRole('button',{name:'已核实排空并卸压，重新调零',exact:true}).click({timeout:16000});
+      await page.waitForFunction(expected=>!direct.operation && document.querySelector('#save-summary').textContent.includes(expected),detail);
+      const rejected=(await onDisk()).find(r=>r.board?.run_zero?.message?.includes(receipt));
+      assert.equal(rejected.status.state,'failed');assert.equal(rejected.status.stop_confirmed,true);
+      assert.deepEqual(await page.evaluate(()=>[window.boardOpens,window.writes.filter(v=>v==='INIT EMPTY').length,
+        window.writes.some(v=>/^(PIDGO|JARM|JOUT)/.test(v))]),[1,1,false]);
+      await page.locator('#save-later').click();
+    }
     for(const afterInit of [false,true]){
       await page.evaluate(after=>{
         window.rejectZero=false;window.delayWrite=false;window.loseAfterInit=after;
