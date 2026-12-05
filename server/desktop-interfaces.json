@@ -83,7 +83,7 @@
     "quadtank/board_firmware.py": "ca0f026eb1e2f866ed12069fe9fad701b745b459816edbaca746931cc4340117",
     "quadtank/board_pid.py": "19f87c9e00110ef3c430c4cdd0982a09ddf53172ad64fde2e8ba83d5e74d12e9",
     "quadtank/controller_link.py": "f0616d2d655785ce913ef7e067934b4ba98ce75247d0033afbd06aa8bed281d7",
-    "quadtank/project_storage.py": "b052ad074c0a908d3d68cbdd7e887be2014039e3064d8d9638c260a02096fd19",
+    "quadtank/project_storage.py": "6d7abc51ca431faa4ec8407b7875b5dd5b9205927ec91692403a5c8bd244f988",
     "quadtank/protocol.py": "1c2b8b95f9d0438b65dc80b471b5b9dae2a2bc8908a9966bf71a4db1a11b1f6a",
     "quadtank/quick_lab.py": "2e378e0549ce4a9dcf45c056b2f282b928d714b2e649495713079cbc9985016e",
     "quadtank/repeat_settings.py": "8f32baa8f5dae3a73726d1d29c99e2c4dc218c3d1510fd3f30c399b6b6f26595",

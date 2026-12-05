@@ -11,16 +11,19 @@ import threading
 
 
 def source_root():
-    configured = os.environ.get("TANK_WORKBENCH_ROOT")
-    if configured:
-        candidates = [Path(configured).resolve()]
+    if getattr(sys, "frozen", False):
+        folder = Path(sys.executable).resolve().parent
+        # Source builds can stage the executable in a nested build directory.
+        web_root = next((p for p in (folder, *folder.parents) if (p / "workbench_server.py").is_file()),
+                        folder.parent if folder.name.lower() == "dist" else folder)
     else:
-        anchor = Path(sys.executable if getattr(sys, "frozen", False) else __file__).resolve()
-        candidates = [parent / "水箱实验工作台" for parent in anchor.parents]
-    for root in candidates:
-        if (root / "program/quadtank/desktop.py").is_file() and (root / "runtime/python.exe").is_file():
-            return root
-    raise ValueError("找不到绿色版源码和随附 Python。请将绿色版与 Web 工程放在同一级，或在总机设置 TANK_WORKBENCH_ROOT。")
+        web_root = Path(__file__).resolve().parents[1]
+    configured = os.environ.get("TANK_WORKBENCH_ROOT")
+    relative = Path(configured or "../Quadtanklab_deployment")
+    root = (web_root / relative).resolve()
+    if (root / "program/quadtank/desktop.py").is_file() and (root / "runtime/python.exe").is_file():
+        return root
+    raise ValueError(f"找不到绿色版源码或随附 Python。请核对 Web 工程相对位置 {relative}，或设置 TANK_WORKBENCH_ROOT。")
 
 
 class DesktopSource:

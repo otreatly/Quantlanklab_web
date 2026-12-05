@@ -12,6 +12,7 @@ import tempfile
 import threading
 from unittest.mock import patch
 
+from server.desktop_source import source_root
 from server.store import Store
 from server.lan import server_context
 from server.httpd import Service
@@ -57,20 +58,19 @@ def desktop_layout(source, temporary_home):
     return ref
 
 
-def check(baseline):
+def check(baseline=None):
+    baseline = baseline or source_root()
     with tempfile.TemporaryDirectory() as tmp:
         base = Path(tmp)
-        ref = desktop_layout(baseline, base) if baseline else None
+        ref = desktop_layout(baseline, base)
         layout = base / "layout.json"
         layout.write_text(json.dumps(ref, ensure_ascii=False), encoding="utf-8")
         accounts = Store(base / "test.db")
         accounts.create_user("界面验收", "1")
         context, _ = server_context(accounts, "127.0.0.1")
-        from server.desktop_source import source_root
-        real = baseline or source_root()
         fixture = base / "同步验收绿色版"
         from tests.test_desktop_source import source_fixture
-        source_fixture(real,fixture)
+        source_fixture(baseline,fixture)
         guide=fixture/"使用说明.md"
         with patch.dict(os.environ, TANK_WORKBENCH_ROOT=str(fixture)):
             server = Service(("127.0.0.1", 0), accounts, tls_context=context,
@@ -86,6 +86,5 @@ def check(baseline):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    default = ROOT.parent / "水箱实验工作台"
-    parser.add_argument("--baseline", type=Path, default=default if default.is_dir() else None)
+    parser.add_argument("--baseline", type=Path)
     check(parser.parse_args().baseline)

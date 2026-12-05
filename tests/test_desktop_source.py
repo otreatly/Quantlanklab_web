@@ -45,6 +45,16 @@ class SourceTest(unittest.TestCase):
         self.db = Store(self.base / "private.db")
         self.db.create_user("甲","一")
 
+    def test_relative_override_uses_web_folder_for_source_and_release(self):
+        # The fixture and the mock release share a parent independent of the process cwd.
+        web = self.base / "改名后的 Web"
+        (web / "dist").mkdir(parents=True)
+        with patch.dict(os.environ, TANK_WORKBENCH_ROOT="../测试用原版"):
+            with patch("server.desktop_source.__file__", str(web / "server/desktop_source.py")):
+                self.assertEqual(source_root(), self.fixture)
+            with patch("sys.frozen", True, create=True), patch("sys.executable", str(web / "dist/publisher.exe")):
+                self.assertEqual(source_root(), self.fixture)
+
     def publish(self):
         service = Service(("127.0.0.1", 0), self.db)
         thread = threading.Thread(target=service.serve_forever, kwargs={"poll_interval":.02})
