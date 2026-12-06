@@ -10,9 +10,10 @@ import socket
 import sqlite3
 import sys
 import threading
+import time
 import tkinter as tk
 import webbrowser
-from tkinter import filedialog, messagebox, ttk
+from tkinter import filedialog, messagebox, simpledialog, ttk
 from urllib.parse import urlsplit
 import psutil
 
@@ -71,7 +72,7 @@ class Publisher:
         self.review_dialog = None
         self.review_timer = None
         root.title(TITLE)
-        root.protocol("WM_DELETE_WINDOW", self.close)
+        root.protocol("WM_DELETE_WINDOW", self.hide_or_close)
         root.columnconfigure(0, weight=1)
         body = ttk.Frame(root, padding=(24, 18))
         body.grid(sticky="nsew")
@@ -114,8 +115,11 @@ class Publisher:
         self.pause_button = ttk.Button(actions, text="暂停发布", command=self.pause)
         self.start_button.pack(side="left", ipadx=10, ipady=4)
         self.pause_button.pack(side="left", padx=8, ipady=4)
-        self.review_button = ttk.Button(actions, text="审核注册", command=self.open_reviews)
+        self.review_button = ttk.Button(actions, text="账户管理", command=self.open_reviews)
         self.review_button.pack(side="left", ipady=4)
+        ttk.Button(actions, text="退出发布器", command=self.exit_publisher).pack(side="right", ipady=4)
+        ttk.Label(body, text="发布中点 × 转入后台。双击「工作台发布管理.cmd」可重新打开管理窗口。",
+                  foreground="#425d61", wraplength=520).grid(row=9, sticky="w", pady=(8,0))
 
         ttk.Label(body, text="工作台网址").grid(row=4, sticky="w")
         url = ttk.Frame(body)
@@ -128,7 +132,7 @@ class Publisher:
         self.copy_button.grid(row=0, column=2, ipady=3)
         ttk.Separator(body).grid(row=6, sticky="ew", pady=(6, 6))
         ttk.Label(body, textvariable=self.hint, wraplength=520, justify="left").grid(row=7, sticky="w")
-        self.hint.set("开启发布后，使用者可自行注册。在这里点击「审核注册」处理申请。")
+        self.hint.set("开启发布后，使用者可自行注册。在这里点击「账户管理」处理申请。")
         self.refresh()
         self.poll_reviews()
         root.bind("<Destroy>", self.cancel_review_timer, add=True)
@@ -177,87 +181,129 @@ class Publisher:
             detail = self.service.source_detail or "已载入，与当前 Web 适配相符。"
             self.source_info.set("工作台源码  " + str(self.service.source_root) + "\n" +
                                  detail)
-        self.refresh_reviews()
+        if self.root.state() != "withdrawn":
+            self.refresh_reviews()
         self.review_timer = self.root.after(1500, self.poll_reviews)
 
     def refresh_reviews(self):
+        visible = self.review_dialog and self.review_dialog.winfo_exists()
         try:
-            pending = self.store.pending_users()
+            if visible:
+                rows = self.store.accounts()
+                count = sum(a["approval"] == "pending" for a in rows)
+            else:
+                count = len(self.store.pending_users())
         except sqlite3.Error:
-            self.review_button.configure(text="审核注册")
-            if self.review_dialog and self.review_dialog.winfo_exists():
-                self.review_status.set("暂时无法读取申请，稍后将自动重试。")
-                self.review_names.delete(0, "end")
-                self.update_review_actions()
+            if visible:
+                self.review_result.set("读取账户失败，稍后自动重试。")
             return
-        self.review_button.configure(text=f"审核注册（{len(pending)}）" if pending else "审核注册")
-        if self.review_dialog is None or not self.review_dialog.winfo_exists():
+        self.review_button.configure(text=f"账户管理（{count} 待审）" if count else "账户管理")
+        if not visible:
             return
-        names = self.review_names
-        if tuple(pending) != names.get(0, "end"):
-            selected = names.get(names.curselection()[0]) if names.curselection() else None
-            names.delete(0, "end")
-            if pending:
-                names.insert("end", *pending)
-            if selected in pending:
-                index = pending.index(selected)
-                names.selection_set(index)
-                names.see(index)
-        self.review_status.set("选中登录名后，点击「通过」或「拒绝」。" if pending else "当前没有待审核的注册申请。")
+        accounts = {a["browser_id"]: a for a in rows}
+        if accounts != self.accounts:
+            tree = self.review_names
+            selection = tree.selection()
+            position = tree.yview()[0]
+            tree.delete(*tree.get_children())
+            self.accounts = accounts
+            def stamp(value):
+                return time.strftime("%Y-%m-%d %H:%M", time.localtime(value)) if value is not None else "—"
+            for key, row in accounts.items():
+                status = {"pending":"待审核", "approved":"已通过", "rejected":"已拒绝"}[row["approval"]]
+                tree.insert("", "end", iid=key, values=(row["name"], "已停用" if row["disabled"] else status,
+                                                       stamp(row["registered"]), stamp(row["last_login"])))
+            if selection and selection[0] in accounts:
+                tree.selection_set(selection[0])
+            tree.yview_moveto(position)
+        self.review_status.set(f"共 {len(accounts)} 个账户，{count} 个待审核。时间为总机本地时间，— 表示暂无记录。")
         self.update_review_actions()
 
-    def update_review_actions(self, event=None):
-        state = "normal" if self.review_names.curselection() else "disabled"
-        for button in self.review_actions:
-            button.configure(state=state)
+    def selected_account(self):
+        selected = self.review_names.selection()
+        return self.accounts.get(selected[0]) if selected else None
 
-    def decide_registration(self, approve):
-        selection = self.review_names.curselection()
-        if not selection:
+    def update_review_actions(self, event=None):
+        row = self.selected_account()
+        for index, button in enumerate(self.review_actions):
+            approval = "pending" if index < 2 else "approved"
+            button.configure(state="normal" if row and row["approval"] == approval else "disabled")
+        self.review_actions[-1].configure(text="启用" if row and row["disabled"] else "停用")
+
+    def manage(self, action):
+        row = self.selected_account()
+        if not row:
             return
-        name = self.review_names.get(selection[0])
+        name = row["name"]
+        parent = self.review_dialog
         try:
-            self.store.review_user(name, approve)
+            if action in ("通过", "拒绝"):
+                self.store.review_user(name, action == "通过")
+            else:
+                changes = {}
+                if action == "修改登录名":
+                    value = simpledialog.askstring(action, "新登录名", initialvalue=name, parent=parent)
+                    if value is None or value == name:
+                        return
+                    changes["name"] = value
+                elif action == "重置密码":
+                    value = simpledialog.askstring(action, f"为「{name}」设置新密码", show="*", parent=parent)
+                    if value is None:
+                        return
+                    if not value or value != simpledialog.askstring(action, "再次输入新密码", show="*", parent=parent):
+                        self.review_result.set("密码为空或两次输入不一致，未修改。")
+                        return
+                    changes["password"] = value
+                else:
+                    changes["disabled"] = not row["disabled"]
+                    action = "停用" if changes["disabled"] else "启用"
+                if action != "启用" and not messagebox.askokcancel(
+                        action, f"「{name}」的现有登录将失效，可能中断实验。请确认该账户已结束实验。\n继续{action}？",
+                        parent=parent):
+                    return
+                self.store.manage_account(row, **changes)
         except (ValueError, sqlite3.Error) as exc:
             self.review_result.set(str(exc))
         else:
-            decision = "已通过" if approve else "已拒绝"
-            self.review_result.set(f"{decision}「{name}」的注册申请。")
+            self.review_result.set(f"「{name}」已{action}。")
         self.refresh_reviews()
 
     def open_reviews(self):
         if self.review_dialog and self.review_dialog.winfo_exists():
             self.review_dialog.lift()
             return
-        dialog = tk.Toplevel(self.root)
-        self.review_dialog = dialog
-        dialog.title("审核注册")
+        dialog = self.review_dialog = tk.Toplevel(self.root)
+        dialog.title("账户管理")
         dialog.transient(self.root)
-        panel = ttk.Frame(dialog, padding=18)
+        panel = ttk.Frame(dialog, padding=16)
         panel.pack(fill="both", expand=True)
         panel.columnconfigure(0, weight=1)
         panel.rowconfigure(1, weight=1)
-        ttk.Label(panel, text="待审核登录名").grid(row=0, column=0, sticky="w")
-        self.review_names = tk.Listbox(panel, height=8, width=38, exportselection=False)
-        self.review_names.grid(row=1, column=0, sticky="nsew", pady=5)
-        scroll = ttk.Scrollbar(panel, command=self.review_names.yview)
-        scroll.grid(row=1, column=1, sticky="ns", pady=5)
-        self.review_names.configure(yscrollcommand=scroll.set)
         self.review_status = tk.StringVar(dialog)
-        ttk.Label(panel, textvariable=self.review_status).grid(row=2, columnspan=2, sticky="w")
+        ttk.Label(panel, textvariable=self.review_status).grid(row=0, columnspan=2, sticky="w")
+        self.accounts = {}
+        columns = ("登录名", "状态", "注册时间", "最近登录")
+        tree = self.review_names = ttk.Treeview(panel, columns=columns, show="headings", selectmode="browse", height=12)
+        for label, width in zip(columns, (210, 90, 168, 168)):
+            tree.heading(label, text=label, anchor="w")
+            tree.column(label, width=width, stretch=label == "登录名")
+        tree.grid(row=1, column=0, sticky="nsew", pady=8)
+        scroll = ttk.Scrollbar(panel, command=tree.yview)
+        scroll.grid(row=1, column=1, sticky="ns", pady=8)
+        tree.configure(yscrollcommand=scroll.set)
         actions = ttk.Frame(panel)
-        actions.grid(row=3, columnspan=2, sticky="w", pady=(9, 0))
+        actions.grid(row=2, columnspan=2, sticky="w")
         self.review_actions = []
-        for label, approve in (("通过", True), ("拒绝", False)):
-            button = ttk.Button(actions, text=label, command=lambda accept=approve: self.decide_registration(accept))
+        for label in ("通过", "拒绝", "修改登录名", "重置密码", "停用"):
+            button = ttk.Button(actions, text=label, command=lambda op=label: self.manage(op), state="disabled")
             button.pack(side="left", padx=(0, 6))
             self.review_actions.append(button)
         self.review_result = tk.StringVar(dialog)
-        ttk.Label(panel, textvariable=self.review_result, wraplength=340).grid(row=4, columnspan=2, sticky="w")
-        self.review_names.bind("<<ListboxSelect>>", self.update_review_actions)
+        ttk.Label(panel, textvariable=self.review_result, wraplength=610).grid(row=3, columnspan=2, sticky="w", pady=(8,0))
+        tree.bind("<<TreeviewSelect>>", self.update_review_actions)
         dialog.bind("<Escape>", lambda event: dialog.destroy())
         self.refresh_reviews()
-        self.review_names.focus_set()
+        tree.focus_set()
 
     def start(self):
         if self.service or self.pausing:
@@ -367,6 +413,26 @@ class Publisher:
             self.hint.set("网站访问已暂停。请在台架核对停泵情况，恢复发布后重新登录。")
         self.refresh()
 
+    def hide_or_close(self):
+        if self.service and not self.pausing:
+            if self.review_dialog and self.review_dialog.winfo_exists():
+                self.review_dialog.destroy()
+            self.root.withdraw()
+        else:
+            self.close()
+
+    def show(self):
+        self.root.deiconify()
+        self.root.lift()
+        self.root.focus_force()
+        self.refresh_reviews()
+
+    def exit_publisher(self):
+        if not self.service or messagebox.askokcancel(
+                "退出发布器", "退出将停止网站并断开所有会话。请确认实验已结束。\n仅关闭管理窗口请点 ×。",
+                parent=self.root):
+            self.close()
+
     def close(self):
         if self.service:
             self.closing = True
@@ -399,7 +465,7 @@ class Publisher:
             "1. 选好访问范围后点击「开启发布」，使用者可在登录页自行注册和设置密码。\n\n"
             "2. 同一实验室网络选「实验室局域网」，开启后显示可分享的网址。首次使用时，"
             "在接板电脑上信任总机导出的证书。在这台电脑上试用可选「本机使用」。\n\n"
-            "3. 在本窗口点「审核注册」，选中登录名并通过或拒绝。通过后，使用者用自己的密码登录，"
+            "3. 在本窗口点「账户管理」，选中登录名并通过或拒绝。通过后，使用者用自己的密码登录，"
             "在插板电脑用桌面版 Edge 或 Chrome 打开网址，在实验面板的「串口」下拉框点「选择本机串口…」，选择板子的 COM 口。"
             "再到「管理项目」新建项目、选择本机资料目录和归档目录，保存后即可开始实验。\n\n"
             "4. 本窗口的「暂停发布」会停止网站访问并撤销实验控制。只结束一轮实验时，"
@@ -417,16 +483,20 @@ def launch():
     args = options.parse_args(sys.argv[2:])
     if not 0 <= args.port <= 65535:
         options.error("端口须为 0 至 65535，0 由系统分配空闲端口")
-    if os.name == "nt" and not os.getenv("TANK_WEB_DB"):
+    wake = None
+    if os.name == "nt":
         # Opening the ordinary launcher again should bring back its controls.
         import ctypes
         from ctypes import wintypes
-        user32 = ctypes.windll.user32
-        user32.FindWindowW.restype = wintypes.HWND
-        window = user32.FindWindowW("TkTopLevel", TITLE)
-        if window:
-            user32.ShowWindow(wintypes.HWND(window), 9)
-            user32.SetForegroundWindow(wintypes.HWND(window))
+        kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel.CreateEventW.restype = wintypes.HANDLE
+        key = hashlib.sha256(os.path.normcase(str(default_database().resolve())).encode()).hexdigest()
+        wake = wintypes.HANDLE(kernel.CreateEventW(None, False, False, "Local\\WaterTankPublisher-" + key))
+        if not wake:
+            raise ctypes.WinError(ctypes.get_last_error())
+        if ctypes.get_last_error() == 183:  # ERROR_ALREADY_EXISTS
+            kernel.SetEvent(wake)
+            kernel.CloseHandle(wake)
             return
     root = tk.Tk()
     root.withdraw()
@@ -440,7 +510,17 @@ def launch():
     root.deiconify()
     if args.start:
         root.after_idle(publisher.start_button.invoke)
-    root.mainloop()
+    if wake:
+        def check_launcher():
+            if kernel.WaitForSingleObject(wake, 0) == 0:
+                publisher.show()
+            root.after(300, check_launcher)
+        check_launcher()
+    try:
+        root.mainloop()
+    finally:
+        if wake:
+            kernel.CloseHandle(wake)
 
 
 if __name__ == "__main__":

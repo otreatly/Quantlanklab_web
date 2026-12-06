@@ -82,7 +82,7 @@ class PublisherTest(unittest.TestCase):
 
     def test_local_lifecycle_and_accounts(self):
         self.assertEqual(self.root.title(),"水箱工作台 · 发布管理")
-        for label in ("开启发布","暂停发布","审核注册","如何使用","打开工作台","复制网址"):
+        for label in ("开启发布","暂停发布","账户管理","退出发布器","如何使用","打开工作台","复制网址"):
             self.assertIsNotNone(button(self.root,label))
         self.assertTrue(self.p.pause_button.instate(["disabled"]))
         self.p.start_button.invoke()
@@ -113,15 +113,15 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.http(port,"/api/login",name="first")[0],403)
         self.assertIn(self.http(port,"/api/register",name="second")[0],(200,201,202))
         deadline = time.monotonic() + 4
-        while self.p.review_names.size() != 2 and time.monotonic() < deadline:
+        while len(self.p.review_names.get_children()) != 2 and time.monotonic() < deadline:
             self.root.update()
             time.sleep(.02)
-        self.assertEqual(self.p.review_names.size(),2)
+        self.assertEqual(len(self.p.review_names.get_children()),2)
         self.assertIn("2", self.p.review_button.cget("text"))
         def select(name):
             names = self.p.review_names
-            names.selection_set(names.get(0,"end").index(name))
-            names.event_generate("<<ListboxSelect>>")
+            names.selection_set(next(i for i, row in self.p.accounts.items() if row["name"] == name))
+            names.event_generate("<<TreeviewSelect>>")
             self.root.update()
             self.assertTrue(button(popup,"通过").instate(["!disabled"]))
         select("first")
@@ -139,6 +139,13 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(status,200)
         sid = cookie.split(";",1)[0]
         self.assertEqual(self.http(port, "/api/state", sid)[0],200)
+        self.p.hide_or_close()
+        self.root.update()
+        self.assertEqual(self.root.state(), "withdrawn")
+        self.assertEqual(self.http(port, "/api/state", sid)[0], 200)
+        self.p.show()
+        self.root.update()
+        self.assertEqual(self.root.state(), "normal")
         self.p.pause_button.invoke()
         self.wait_paused()
         self.assertEqual(self.p.status.get(),"已暂停发布")
@@ -151,6 +158,46 @@ class PublisherTest(unittest.TestCase):
         self.assertEqual(self.http(port, "/api/state", sid)[0],401)
         self.assertEqual(self.http(port,"/api/login",name="first")[0],200)
         self.assertEqual(self.db.pending_users(),["another"])
+
+    def test_manage_accounts(self):
+        from server.store import Rejected
+        self.db.create_user("甲", "1")
+        self.db.create_user("乙", "2")
+        session = self.db.login("甲", "1", "test")
+        other = self.db.login("乙", "2", "test")
+        self.p.open_reviews()
+        dialog = self.p.review_dialog
+        row = self.db.accounts()[0]
+        self.assertFalse({"salt", "hash"} & row.keys())
+        self.assertTrue(row["registered"] and row["last_login"])
+        key = row["browser_id"]
+        self.p.review_names.selection_set(key)
+        self.p.update_review_actions()
+        with patch("workbench_server.messagebox.askokcancel", return_value=True), patch(
+                "workbench_server.simpledialog.askstring", side_effect=["乙","丙","3","3"]):
+            button(dialog, "修改登录名").invoke()
+            self.assertIn("已被使用", self.p.review_result.get())
+            self.assertEqual(self.db.state(session)["username"], "甲")
+            button(dialog, "修改登录名").invoke()
+            self.assertEqual(self.p.selected_account()["name"], "丙")
+            with self.assertRaises(Rejected):
+                self.db.state(session)
+            session = self.db.login("丙", "1", "test")
+            button(dialog, "重置密码").invoke()
+            with self.assertRaises(Rejected):
+                self.db.state(session)
+            with self.assertRaises(Rejected):
+                self.db.login("丙", "1", "test")
+            session = self.db.login("丙", "3", "test")
+            button(dialog, "停用").invoke()
+            with self.assertRaises(Rejected):
+                self.db.state(session)
+            with self.assertRaises(Rejected):
+                self.db.login("丙", "3", "test")
+            button(dialog, "启用").invoke()
+            self.db.login("丙", "3", "test")
+            self.assertEqual(self.db.state(other)["username"], "乙")
+            self.assertEqual(self.p.selected_account()["browser_id"], key)
 
     def test_https_configuration(self):
         self.db.create_user("first", "Temporary-test-password")

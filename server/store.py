@@ -65,6 +65,12 @@ class Store:
                 db.execute("ALTER TABLE users ADD COLUMN browser_id TEXT")
                 db.execute("UPDATE users SET browser_id=lower(hex(randomblob(16)))")
 
+            columns = {row["name"] for row in db.execute("PRAGMA table_info(users)")}
+            for column, kind in (("registered", "REAL"), ("last_login", "REAL"),
+                                 ("disabled", "INTEGER NOT NULL DEFAULT 0")):
+                if column not in columns:
+                    db.execute(f"ALTER TABLE users ADD COLUMN {column} {kind}")
+
     @contextmanager
     def db(self, write=False):
         conn = sqlite3.connect(self.path, timeout=3)
@@ -93,8 +99,8 @@ class Store:
         salt = secrets.token_bytes(16)
         hashed = password_hash(password, salt)
         with self.db(True) as db:
-            return db.execute("""INSERT INTO users(name,salt,hash,approval,browser_id) VALUES (?,?,?,?,lower(hex(randomblob(16))))
-                                 ON CONFLICT(name) DO NOTHING""", (name, salt, hashed, approval)).rowcount == 1
+            return db.execute("""INSERT INTO users(name,salt,hash,approval,browser_id,registered) VALUES (?,?,?,?,lower(hex(randomblob(16))),?)
+                                 ON CONFLICT(name) DO NOTHING""", (name, salt, hashed, approval, self.clock())).rowcount == 1
 
     def create_user(self, name, password):
         if not self._insert_user(name, password, "approved"):
@@ -124,6 +130,41 @@ class Store:
             if not changed.rowcount:
                 raise ValueError("该申请已处理或不存在，请刷新列表。")
 
+    def accounts(self):
+        with self.db() as db:
+            return [dict(row) for row in db.execute("""
+                SELECT browser_id, name, approval, disabled, registered, last_login
+                FROM users ORDER BY approval='pending' DESC, rowid""")]
+
+    def manage_account(self, account, *, name=None, password=None, disabled=None):
+        """Local publisher only. Match the selected identity even if a login name is reused."""
+        if name is not None and not account_field(name):
+            raise ValueError("登录名不能为空。")
+        if password is not None:
+            if not account_field(password):
+                raise ValueError("新密码不能为空。")
+            salt = secrets.token_bytes(16)
+            hashed = password_hash(password, salt)
+        with self.db(True) as db:
+            current = db.execute("""SELECT name, disabled FROM users WHERE browser_id=? AND name=?
+                                    AND approval='approved' AND disabled=?""",
+                                 (account["browser_id"], account["name"], account["disabled"])).fetchone()
+            if not current:
+                raise ValueError("账户已变化，请重新选择。")
+            old = current["name"]
+            if name is not None and old != name:
+                if db.execute("SELECT 1 FROM users WHERE name=?", (name,)).fetchone():
+                    raise ValueError("登录名已被使用。")
+                db.execute("UPDATE users SET name=? WHERE name=?", (name, old))
+            else:
+                name = old
+            if password is not None:
+                db.execute("UPDATE users SET salt=?, hash=? WHERE name=?", (salt, hashed, name))
+            if disabled is not None:
+                db.execute("UPDATE users SET disabled=? WHERE name=?", (disabled, name))
+            if disabled or password is not None or name != old:
+                db.execute("DELETE FROM sessions WHERE user=?", (old,))
+
     def limit(self, key, maximum, window):
         now = self.clock()
         with self.db(True) as db:
@@ -148,10 +189,12 @@ class Store:
             raise Rejected(403, "注册申请正在等待总机审核，通过后即可登录。")
         if user["approval"] != "approved":
             raise Rejected(403, "注册申请未获通过，请联系发布者。")
+        if user["disabled"]:
+            raise Rejected(403, "该账户已停用，请联系发布者。")
         sid, now = token(), self.clock()
         with self.db(True) as db:
-            if not db.execute("SELECT 1 FROM users WHERE name=? AND hash=? AND approval='approved'",
-                              (name, user["hash"])).fetchone():
+            if not db.execute("UPDATE users SET last_login=? WHERE name=? AND hash=? AND approval='approved' AND disabled=0",
+                              (now, name, user["hash"])).rowcount:
                 raise Rejected(401, "账号信息已更新，请重新登录。")
             db.execute("DELETE FROM sessions WHERE expires<=?", (now,))
             db.execute("INSERT INTO sessions VALUES (?,?,?,?)", (digest(sid), name, now+SESSION, now))

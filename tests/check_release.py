@@ -50,7 +50,7 @@ def wait_window(proc, title):
     raise RuntimeError(f"The test process did not open {title}")
 
 
-def verify_publisher_https(hwnd, store, password):
+def verify_publisher_https(hwnd, store, password, session=None):
     pid = wintypes.DWORD()
     ctypes.windll.user32.GetWindowThreadProcessId(wintypes.HWND(hwnd), ctypes.byref(pid))
     gui = psutil.Process(pid.value)
@@ -75,16 +75,18 @@ def verify_publisher_https(hwnd, store, password):
             assert response.status == 200, response.status
             assert response.getheader("X-Workbench-Instance")
             assert response.read() == (ROOT / "web/index.html").read_bytes()
-        conn.request("POST", "/api/login", json.dumps({"username":"release-test", "password":password}),
-                     {"Content-Type":"application/json", "X-Workbench":"1", "Origin":f"https://{listener.ip}:{listener.port}"})
-        with conn.getresponse() as response:
-            assert response.status == 200
-            session = response.getheader("Set-Cookie").split(";", 1)[0]
-            response.read()
+        if session is None:
+            conn.request("POST", "/api/login", json.dumps({"username":"release-test", "password":password}),
+                         {"Content-Type":"application/json", "X-Workbench":"1", "Origin":f"https://{listener.ip}:{listener.port}"})
+            with conn.getresponse() as response:
+                assert response.status == 200
+                session = response.getheader("Set-Cookie").split(";", 1)[0]
+                response.read()
         conn.request("GET", "/api/state", headers={"Cookie":session})
         with conn.getresponse() as response:
             state = json.load(response)
-            assert state["source_ready"] and not state["source_notice"]
+            assert state["source_ready"]
+            return session, state["source_notice"]
     finally:
         conn.close()
 
@@ -133,9 +135,26 @@ def check(dist=ROOT / "dist", *, browser_serial=False):
             manager.wait(timeout=10)
             publisher = launch("workbench-server.exe", "manage", "--port", "0", "--start")
             window = wait_window(publisher, "水箱工作台 · 发布管理")
-            verify_publisher_https(window, store, password)
+            session, notice = verify_publisher_https(window, store, password)
             ctypes.windll.user32.PostMessageW(wintypes.HWND(window), 0x0010, 0, 0)
-            publisher.wait(timeout=10)
+            def wait_visible(expected):
+                deadline = time.monotonic() + 8
+                while bool(ctypes.windll.user32.IsWindowVisible(wintypes.HWND(window))) != expected:
+                    assert publisher.poll() is None and time.monotonic() < deadline, "Publisher visibility"
+                    time.sleep(.1)
+            time.sleep(.4)
+            wait_visible(False)
+            assert verify_publisher_https(window, store, password, session) == (session, notice)
+            second = launch("workbench-server.exe")
+            assert second.wait(timeout=15) == 0
+            wait_visible(True)
+            assert verify_publisher_https(window, store, password, session) == (session, notice)
+            print("Background HTTPS, session continuity and reopening the same manager passed.")
+            assert not notice, notice
+            # The standalone CLI check uses a separate database from the background listener.
+            env["TANK_WEB_DB"] = str(tmp / "cli.sqlite3")
+            store = Store(env["TANK_WEB_DB"])
+            store.create_user("release-test", password)
             server = launch("workbench-server.exe","serve","--port",str(port))
             for _ in range(70):
                 if server.poll() is not None:
